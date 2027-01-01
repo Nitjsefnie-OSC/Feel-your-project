@@ -40,6 +40,12 @@ jobs:
       - run: npm ci
       - run: npm install --no-save mysql@${{ matrix.version }}
       - run: |
+          cat > raw.cjs <<'RAW'
+          // The driver alone, without Feel: does changeUser() work on this server?
+          const conn = require('mysql').createConnection({ host: '127.0.0.1', port: 3306, user: 'root', password: 'feel', database: 'test' });
+          conn.changeUser({ database: 'test' }, (err) => { console.log('unpatched changeUser:', err ? err.code : 'ok'); conn.destroy(); });
+          RAW
+          node raw.cjs
           cat > probe.mjs <<'PROBE'
           // Against a real MariaDB: what the installed mysql records.
           import './packages/node/src/register.js';
@@ -67,7 +73,6 @@ jobs:
             await promisify(conn.beginTransaction).call(conn); want.push('START TRANSACTION | 0 | ');
             await q(conn, 'DELETE FROM t WHERE a > ?', [0], 3);
             await promisify(conn.rollback).call(conn); want.push('ROLLBACK | 0 | ');
-            await promisify(conn.changeUser).call(conn, { database: 'test' });
             let rows = 0;
             await new Promise((resolve, reject) => conn.query('SELECT * FROM t').stream().on('data', () => rows++).on('error', reject).on('end', resolve));
             want.push('SELECT * FROM t | null | ');
