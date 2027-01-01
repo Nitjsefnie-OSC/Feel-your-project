@@ -1,0 +1,94 @@
+name: osc-adv-mysql
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: the 40-character commit to test
+        required: true
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: mysql ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [2.0.0, 2.5.5, 2.11.1, 2.12.0, 2.15.0, 2.18.1]
+    services:
+      db:
+        image: mariadb:11
+        env:
+          MYSQL_ROOT_PASSWORD: feel
+          MYSQL_DATABASE: test
+        ports:
+          - 3306:3306
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+      - name: Provenance
+        run: |
+          echo "tested_target_ref=${{ inputs.target_ref }}"
+          echo "checked-out SHA: $(git rev-parse HEAD)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save mysql@${{ matrix.version }}
+      - run: |
+          cat > probe.mjs <<'PROBE'
+          // Against a real MariaDB: what the installed mysql records.
+          import './packages/node/src/register.js';
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          import { promisify } from 'node:util';
+          import mysql from 'mysql';
+          import { als } from './packages/node/src/context.js';
+          const config = { host: '127.0.0.1', port: 3306, user: 'root', password: 'feel', database: 'test', connectionLimit: 1, multipleStatements: true };
+          console.log('mysql', createRequire(import.meta.url)('mysql/package.json').version, 'node', process.version);
+          const pool = mysql.createPool(config);
+          const of = (target) => promisify(target.query).bind(target);
+          await of(pool)('CREATE OR REPLACE TABLE t (a INT)');
+          await of(pool)('CREATE OR REPLACE PROCEDURE p() BEGIN SELECT * FROM t; SELECT 1; END');
+          const ctx = { queries: [] };
+          const want = [];
+          await als.run(ctx, async () => {
+            const q = async (target, sql, values, count) => { want.push(`${sql} | ${count} | `); await of(target)(sql, values); };
+            await q(pool, 'INSERT INTO t VALUES (?), (?), (?)', [1, 2, 3], 3);
+            await q(pool, 'SELECT * FROM t', [], 3);
+            await q(pool, 'UPDATE t SET a = a + ?', [1], 3);
+            await q(pool, 'SELECT * FROM t; UPDATE t SET a = a + 1; SELECT 1', [], 7);
+            await q(pool, 'CALL p()', [], 4);
+            const conn = await promisify(pool.getConnection).call(pool);
+            await promisify(conn.beginTransaction).call(conn); want.push('START TRANSACTION | 0 | ');
+            await q(conn, 'DELETE FROM t WHERE a > ?', [0], 3);
+            await promisify(conn.rollback).call(conn); want.push('ROLLBACK | 0 | ');
+            await promisify(conn.changeUser).call(conn, { database: 'test' });
+            let rows = 0;
+            await new Promise((resolve, reject) => conn.query('SELECT * FROM t').stream().on('data', () => rows++).on('error', reject).on('end', resolve));
+            want.push('SELECT * FROM t | null | ');
+            assert.equal(rows, 3);
+            await of(conn)('SELECT nope').catch(() => {}); want.push('SELECT nope | null | error');
+            conn.release();
+            const one = mysql.createConnection(config);
+            await q(one, 'SELECT 7', [], 1);
+            await promisify(one.end).call(one);
+            const cluster = mysql.createPoolCluster();
+            cluster.add('a', config);
+            const held = await promisify(cluster.getConnection).call(cluster, 'a');
+            await q(held, 'SELECT 8', [], 1);
+            held.release();
+            if (cluster.of('a').query) await q(cluster.of('a'), 'SELECT 9', [], 1);
+            cluster.end();
+          });
+          pool.end();
+          const got = ctx.queries.map((q) => `${q.sql} | ${q.rowCount} | ${q.error ? 'error' : ''}${typeof q.duration === 'number' ? '' : ' NO DURATION'}${q.file?.endsWith('probe.mjs') ? '' : ' NO LINE'}`);
+          console.log(got.join('\n'));
+          assert.deepEqual(got, want);
+          console.log('OK', got.length);
+          PROBE
+          node probe.mjs
