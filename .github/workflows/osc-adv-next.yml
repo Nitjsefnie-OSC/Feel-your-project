@@ -1,0 +1,44 @@
+name: OSC next e2e
+run-name: OSC next e2e ${{ inputs.target_ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: feel
+          POSTGRES_DB: feel
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5499:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+      - run: |
+          echo "tested_target_ref=${{ inputs.target_ref }}"
+          echo "checked-out SHA: $(git rev-parse HEAD)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          export FEEL_E2E_CHROME="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          npm run test:e2e
+        env:
+          FEEL_E2E: '1'
+          FEEL_E2E_VERBOSE: '1'
