@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [2.0.0, 2.3.2, 2.4.0, 2.11.1, 2.12.0, 2.15.0, 2.18.1]
+        version: [2.0.1, 2.1.1, 2.3.2, 2.4.0, 2.11.1, 2.12.0, 2.15.0, 2.18.1]
     services:
       db:
         image: mariadb:11
@@ -40,12 +40,6 @@ jobs:
       - run: npm ci
       - run: npm install --no-save mysql@${{ matrix.version }}
       - run: |
-          cat > raw.cjs <<'RAW'
-          // The driver alone, without Feel: does changeUser() work on this server?
-          const conn = require('mysql').createConnection({ host: '127.0.0.1', port: 3306, user: 'root', password: 'feel', database: 'test' });
-          conn.changeUser({ database: 'test' }, (err) => { console.log('unpatched changeUser:', err ? err.code : 'ok'); conn.destroy(); });
-          RAW
-          node raw.cjs
           cat > probe.mjs <<'PROBE'
           // Against a real MariaDB: what the installed mysql records.
           import './packages/node/src/register.js';
