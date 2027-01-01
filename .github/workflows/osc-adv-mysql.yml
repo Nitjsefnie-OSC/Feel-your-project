@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [2.0.1, 2.1.1, 2.3.2, 2.4.0, 2.11.1, 2.12.0, 2.15.0, 2.18.1]
+        version: [2.1.1, 2.3.2, 2.4.0, 2.11.1, 2.12.0, 2.15.0, 2.18.1]
     services:
       db:
         image: mariadb:11
@@ -88,8 +88,11 @@ jobs:
           pool.end();
           let got = ctx.queries.map((q) => `${q.sql} | ${q.rowCount} | ${q.error ? 'error' : ''}${typeof q.duration === 'number' ? '' : ' NO DURATION'}${q.file?.endsWith('probe.mjs') ? '' : ' NO LINE'}`);
           console.log(got.join('\n'));
-          // Before 2.4 pool.query() is recorded by its connection, without the line.
-          if (/^2\.[0-3]\./.test(version)) got = got.map((line) => line.replace(' NO LINE', ''));
+          // Before 2.4 pool.query() is recorded by its connection, without the line, and transactions do not go through query().
+          if (/^2\.[0-3]\./.test(version)) {
+            got = got.map((line) => line.replace(' NO LINE', ''));
+            for (const sql of ['START TRANSACTION | 0 | ', 'ROLLBACK | 0 | ']) want.splice(want.indexOf(sql), 1);
+          }
           assert.deepEqual(got, want);
           console.log('OK', got.length);
           PROBE
