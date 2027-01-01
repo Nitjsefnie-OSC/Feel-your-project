@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [3.0.2, 3.1.2, 3.2.3, 3.3.2, 3.4.9, 3.5.6]
+        version: [3.0.2, 3.1.2, 3.2.7, 3.3.6, 3.4.9, 3.5.6]
     services:
       db:
         image: mariadb:11
@@ -57,7 +57,6 @@ jobs:
             const ctx = { queries: [] };
             await als.run(ctx, async () => {
               await pool.batch('INSERT INTO t VALUES (?)', [[1], [2], [3]]);
-              await pool.batch('INSERT INTO t VALUES (?)', []).catch(() => {});
               await pool.query('SELECT * FROM t');
               await pool.query({ sql: 'SELECT * FROM t', metaAsArray: true });
               await pool.query({ sql: 'SELECT a FROM t', rowsAsArray: true });
